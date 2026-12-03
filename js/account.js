@@ -1,88 +1,151 @@
 // Account: the Sign in / avatar button in the top bar, and the sign-in panel it shares with the
 // Profile page ("Sync between devices"). The sync itself lives in cloud.js.
-import { cloudStatus, sendLink, verifyCode, pendingEmail, clearPending, signOut, sync } from './cloud.js';
+import { cloudStatus, signInPassword, signUp, resetPassword, setPassword, skipNewPassword,
+  sendLink, verifyCode, pendingEmail, clearPending, signOut, sync } from './cloud.js';
 import { esc } from './ui.js';
 
-// ---- Cloud sync card: sign in with an emailed link, then progress syncs on its own
+// ---- Cloud sync card: sign in with email + password, then progress syncs on its own
 function ago(t) {
   const s = Math.round((Date.now() - t) / 1000);
   return s < 10 ? 'just now' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString();
 }
+
+const pwInput = (name, autocomplete, placeholder) => `<input class="input" type="password" name="${name}" required minlength="6"
+  autocomplete="${autocomplete}" placeholder="${placeholder}" style="flex:1;min-width:180px" />`;
 
 /** Fill `container` with the sign-in form or the signed-in status. Returns a cleanup function. */
 export function cloudPanel(container) {
   const body = document.createElement('div');
   body.className = 'cloud-body';
   container.appendChild(body);
-  let sent = pendingEmail();
+  // signin | signup | forgot | link (email a sign-in link) | code (link sent, type its code) | newpw (signed in)
+  let mode = pendingEmail() ? 'code' : 'signin';
+  let email = pendingEmail();
+  let note = ''; // green message after an action
+
+  const emailInput = () => `<input class="input" type="email" name="email" required placeholder="you@example.com"
+    autocomplete="email" value="${esc(email)}" style="flex:1;min-width:180px" />`;
+  const link = (act, text) => `<button class="link-btn" type="button" data-act="${act}">${text}</button>`;
 
   function draw() {
     const st = cloudStatus();
     const err = st.error ? `<p class="bad" role="alert">${esc(st.error)}</p>` : '';
+    const good = note ? `<p class="good">${note}</p>` : '';
     if (st.email && st.state !== 'signed-out') {
+      if (st.recovery || mode === 'newpw') {
+        body.innerHTML = `<p style="margin-top:0">Signed in as <b>${esc(st.email)}</b>. Choose a ${st.recovery ? 'new ' : ''}password, then use it to sign in on your other devices and in the home-screen app.</p>
+          ${err}
+          <form class="cloud-form cloud-newpw" style="display:grid;gap:8px">
+            ${pwInput('password', 'new-password', 'New password (6+ characters)')}
+            <div class="btn-row"><button class="btn primary" type="submit">Save password</button>
+            <button class="btn small" type="button" data-act="skip">Not now</button></div>
+          </form>`;
+        return;
+      }
       const line = st.state === 'syncing' || st.state === 'loading' ? 'Syncing…'
         : st.state === 'error' ? 'Sync failed, your progress is still saved on this device.'
         : `Synced ${ago(st.lastSync)}.`;
-      body.innerHTML = `<p style="margin-top:0">Signed in as <b>${esc(st.email)}</b>. ${esc(line)}</p>${err}
+      body.innerHTML = `<p style="margin-top:0">Signed in as <b>${esc(st.email)}</b>. ${esc(line)}</p>${err}${good}
         <div class="btn-row"><button class="btn small" data-act="sync">↻ Sync now</button>
+        <button class="btn small" data-act="setpw">Set password</button>
         <button class="btn small" data-act="signout">Sign out</button></div>
         <p class="muted" style="margin-bottom:0">Progress uploads a few seconds after each line or quiz. Signing out keeps it on this device.</p>`;
-    } else if (st.state === 'loading') {
-      body.innerHTML = '<p class="muted" style="margin:0">Signing in…</p>';
-    } else {
-      if (sent && !st.email) {
-        body.innerHTML = `<p class="good" style="margin-top:0">Email sent to <b>${esc(sent)}</b>.</p>
-          <p class="muted">Type the code from the email here. This works even when the site is pinned to your home screen. (Tapping the link signs in the browser that opens it.)</p>
-          ${err}
-          <form class="form-row cloud-code">
-            <input class="input" name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,12}"
-              placeholder="Code from the email" style="flex:1;min-width:160px;letter-spacing:0.15em" />
-            <button class="btn primary" type="submit">Sign in</button>
-          </form>
-          <div class="btn-row"><button class="btn small" type="button" data-act="resend">Send a new email</button>
-          <button class="btn small" type="button" data-act="other">Use another email</button></div>`;
-        return;
-      }
-      body.innerHTML = `<p class="muted" style="margin-top:0">Optional: sign in with your email to keep progress in sync on your phone and computer. We email you a code, no password needed. Progress already on this device is kept and merged.</p>
-        ${err}
-        <form class="form-row cloud-form">
-          <input class="input" type="email" required placeholder="you@example.com" autocomplete="email" style="flex:1;min-width:180px" />
-          <button class="btn primary" type="submit">Email me a sign-in code</button>
-        </form>`;
+      return;
     }
+    if (st.state === 'loading') { body.innerHTML = '<p class="muted" style="margin:0">Signing in…</p>'; return; }
+
+    const intro = '<p class="muted" style="margin-top:0">Optional: sign in to keep your progress in sync on your phone and computer. Progress already on this device is kept and merged.</p>';
+    if (mode === 'code') {
+      body.innerHTML = `<p class="good" style="margin-top:0">Sign-in link sent to <b>${esc(email)}</b>. Open it in this browser to sign in. If the email shows a code, you can type it here instead.</p>
+        ${err}
+        <form class="form-row cloud-form cloud-code">
+          <input class="input" name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,12}"
+            placeholder="Code from the email" style="flex:1;min-width:160px;letter-spacing:0.15em" />
+          <button class="btn primary" type="submit">Sign in</button>
+        </form>
+        <p class="cloud-links">${link('signin', 'Sign in with a password instead')}</p>`;
+      return;
+    }
+    const forms = {
+      signin: `<form class="cloud-form cloud-signin" style="display:grid;gap:8px">
+          ${emailInput()}${pwInput('password', 'current-password', 'Password')}
+          <div class="btn-row"><button class="btn primary" type="submit">Sign in</button></div>
+        </form>
+        <p class="cloud-links">New here? ${link('signup', 'Create an account')} · ${link('forgot', 'Forgot password?')} · ${link('link', 'Email me a sign-in link')}</p>`,
+      signup: `<form class="cloud-form cloud-signup" style="display:grid;gap:8px">
+          ${emailInput()}${pwInput('password', 'new-password', 'Choose a password (6+ characters)')}
+          <div class="btn-row"><button class="btn primary" type="submit">Create account</button></div>
+        </form>
+        <p class="cloud-links">Have an account? ${link('signin', 'Sign in')}</p>`,
+      forgot: `<p class="muted">We'll email you a link. Open it on any device to choose a new password, then sign in here with it.</p>
+        <form class="form-row cloud-form cloud-forgot">${emailInput()}
+          <button class="btn primary" type="submit">Email me a reset link</button></form>
+        <p class="cloud-links">${link('signin', 'Back to sign in')}</p>`,
+      link: `<p class="muted">The link signs in the browser that opens it, so on a phone use this in the browser, not the home-screen app.</p>
+        <form class="form-row cloud-form cloud-link">${emailInput()}
+          <button class="btn primary" type="submit">Email me a sign-in link</button></form>
+        <p class="cloud-links">${link('signin', 'Back to sign in')}</p>`,
+    };
+    body.innerHTML = `${intro}${err}${good}${forms[mode] || forms.signin}`;
   }
 
+  const showError = (err) => body.insertAdjacentHTML('afterbegin', `<p class="bad" role="alert">${esc(err.message)}</p>`);
+
+  body.addEventListener('input', (e) => { if (e.target.name === 'email') email = e.target.value.trim(); });
   body.addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-act]');
     if (!b) return;
-    b.disabled = true;
-    if (b.dataset.act === 'sync') await sync();
-    if (b.dataset.act === 'signout') { sent = ''; await signOut().catch(() => {}); }
-    if (b.dataset.act === 'other') { sent = ''; clearPending(); }
-    if (b.dataset.act === 'resend') {
-      try { await sendLink(sent); } catch (err) { draw(); showError(err); return; }
-    }
-    draw();
-    if (b.dataset.act === 'resend') body.insertAdjacentHTML('afterbegin', '<p class="good" style="margin-top:0">New email sent. Use the newest code.</p>');
-  });
-  const showError = (err) => body.insertAdjacentHTML('afterbegin', `<p class="bad" role="alert">${esc(err.message)}</p>`);
-  body.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (e.target.classList.contains('cloud-code')) {
-      const input = e.target.querySelector('input[name=code]');
-      const btn = e.target.querySelector('button[type=submit]');
-      const code = input.value;
-      btn.disabled = true; btn.textContent = 'Checking…';
-      try { await verifyCode(sent, code); sent = ''; draw(); }
-      catch (err) { draw(); body.querySelector('input[name=code]').value = code; showError(err); }
+    const act = b.dataset.act;
+    note = '';
+    if (['signin', 'signup', 'forgot', 'link'].includes(act)) {
+      if (mode === 'code') clearPending();
+      mode = act; draw();
+      body.querySelector(email ? 'input[type=password], input[name=email]' : 'input[name=email]')?.focus();
       return;
     }
-    const input = body.querySelector('input[type=email]');
-    const btn = body.querySelector('button[type=submit]');
-    const email = input.value.trim();
-    btn.disabled = true; btn.textContent = 'Sending…';
-    try { await sendLink(email); sent = email; draw(); }
-    catch (err) { sent = ''; draw(); body.querySelector('input[type=email]').value = email; showError(err); }
+    b.disabled = true;
+    if (act === 'sync') await sync();
+    if (act === 'setpw') mode = 'newpw';
+    if (act === 'skip') { mode = 'signin'; skipNewPassword(); }
+    if (act === 'signout') { mode = 'signin'; await signOut().catch(() => {}); }
+    draw();
+    body.querySelector('input[name=password]')?.focus();
+  });
+
+  body.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const btn = form.querySelector('button[type=submit]');
+    const val = (n) => form.querySelector(`[name=${n}]`)?.value || '';
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Please wait…';
+    note = '';
+    try {
+      if (form.classList.contains('cloud-signin')) await signInPassword(val('email'), val('password'));
+      else if (form.classList.contains('cloud-signup')) {
+        if (await signUp(val('email'), val('password')) === 'confirm') {
+          mode = 'signin';
+          note = `Almost done: open the confirmation link we emailed to <b>${esc(email)}</b> (any device is fine), then sign in here with your password.`;
+        }
+      } else if (form.classList.contains('cloud-forgot')) {
+        await resetPassword(val('email'));
+        mode = 'signin';
+        note = `Reset link sent to <b>${esc(email)}</b>. Open it, choose a new password, then sign in here with it.`;
+      } else if (form.classList.contains('cloud-link')) { await sendLink(val('email')); mode = 'code'; }
+      else if (form.classList.contains('cloud-code')) { await verifyCode(email, val('code')); mode = 'signin'; }
+      else if (form.classList.contains('cloud-newpw')) {
+        await setPassword(val('password'));
+        mode = 'signin';
+        note = 'Password saved. Use it to sign in on your other devices.';
+      }
+      draw();
+    } catch (err) {
+      const keep = form.classList.contains('cloud-code') ? val('code') : '';
+      btn.disabled = false; btn.textContent = label;
+      draw();
+      if (keep) body.querySelector('input[name=code]').value = keep;
+      showError(err);
+    }
   });
 
   const onStatus = () => draw();
@@ -133,5 +196,5 @@ function openAccount() {
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // backdrop
   dlg.addEventListener('close', () => { off(); dlg.remove(); });
   dlg.showModal();
-  dlg.querySelector('input[name=code], input[type=email]')?.focus();
+  dlg.querySelector('input[name=code], input[name=password]:not([autocomplete=current-password]), input[type=email]')?.focus();
 }

@@ -1,8 +1,9 @@
-// Optional cloud sync of progress through Supabase (sign in with an emailed link or the code in it).
-// The code matters on phones: a site pinned to the home screen runs apart from the browser, so the
-// emailed link opens in a browser tab, not in the pinned app. Typing the code signs in right where
-// it was asked for. The link uses the implicit flow (tokens in the address), so it also works in
-// whichever browser opens it; PKCE would need the verifier saved in the app that asked.
+// Optional cloud sync of progress through Supabase. Sign in with email + password: it works inside
+// a site pinned to the phone's home screen, which runs apart from the browser (its own storage),
+// so emailed links open in a browser tab, not in the pinned app. Emailed links are still used to
+// confirm a new account and to reset a password; they use the implicit flow (tokens in the
+// address), so they work in whichever browser opens them (PKCE needs the app that asked).
+// An emailed sign-in link (and its code, if the email template shows one) is the fallback.
 // One row per user in the `progress` table: { user_id, data (the whole progress state), updated_at },
 // protected by row-level security so each user can only read and write their own row.
 // Syncing pulls the saved copy, merges it with this device's (mergeStates in progress.js) and
@@ -45,6 +46,11 @@ const hasStoredSession = () => { try { return !!localStorage.getItem(AUTH_KEY); 
 
 function friendly(err) {
   const m = String(err?.message || err || 'Something went wrong');
+  if (/invalid login credentials/i.test(m)) return 'Wrong email or password. If you have only signed in with an emailed link before, tap "Forgot password?" to set one.';
+  if (/email not confirmed/i.test(m)) return 'Confirm your email first: open the link we emailed you, then sign in here.';
+  if (/already registered|already exists/i.test(m)) return 'There is already an account with this email. Sign in instead, or tap "Forgot password?".';
+  if (/password should be|password.*(short|characters|weak)/i.test(m)) return 'Choose a longer password (at least 6 characters).';
+  if (/same.*password|different from the old/i.test(m)) return 'Choose a password different from your old one.';
   if (/code verifier/i.test(m)) return 'That link was opened outside the app that asked for it. Type the code from the email instead, or ask for a new link.';
   if (/token has expired|otp.*(expired|invalid)|invalid.*(otp|token)/i.test(m)) return 'That code is wrong or has expired. Check the latest email, or ask for a new one.';
   if (/expired|invalid/i.test(m) && /otp|link|token|code/i.test(m)) return 'That sign-in link has expired or was already used. Ask for a new one.';
@@ -67,6 +73,7 @@ function linkParams() {
     code: out.get('code'),
     access: out.get('access_token'),
     refresh: out.get('refresh_token'),
+    type: out.get('type') || '',
     error: out.get('error_description') || out.get('error_code') || (out.has('error') ? out.get('error') : ''),
   };
   return p.code || (p.access && p.refresh) || p.error ? p : null;
@@ -97,6 +104,7 @@ export async function initCloud() {
     const { data: { session } } = await sb.auth.getSession();
     if (session) clearPending();
     watchAuth(sb);
+    if (session && link?.type === 'recovery') setStatus({ recovery: true });
     if (session) await signedIn(session.user);
     else setStatus({ state: 'signed-out', error: link ? 'Signing in did not finish. Ask for a new link and open it in this browser.' : '' });
   } catch (err) {
@@ -209,14 +217,62 @@ export async function verifyCode(email, code) {
   if (data?.session?.user) await signedIn(data.session.user);
 }
 
+const redirectTo = () => location.origin + location.pathname.replace(/index\.html$/, '');
+const tidyEmail = (email) => String(email || '').trim();
+
+/** Sign in with email and password, right here (works in a home-screen app). */
+export async function signInPassword(email, password) {
+  setStatus({ error: '' });
+  const sb = await client();
+  watchAuth(sb);
+  const { data, error } = await sb.auth.signInWithPassword({ email: tidyEmail(email), password });
+  if (error) throw new Error(friendly(error));
+  clearPending();
+  if (data?.session?.user) await signedIn(data.session.user);
+}
+
+/**
+ * Create an account. Returns 'signed-in' when the project lets new accounts in straight away,
+ * or 'confirm' when Supabase emails a confirmation link first.
+ */
+export async function signUp(email, password) {
+  setStatus({ error: '' });
+  const sb = await client();
+  watchAuth(sb);
+  const { data, error } = await sb.auth.signUp({ email: tidyEmail(email), password, options: { emailRedirectTo: redirectTo() } });
+  if (error) throw new Error(friendly(error));
+  // An existing email comes back as a user with no identities (Supabase hides which emails exist).
+  if (data?.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw new Error(friendly('already registered'));
+  if (data?.session?.user) { await signedIn(data.session.user); return 'signed-in'; }
+  return 'confirm';
+}
+
+/** Email a link that signs in the browser that opens it and asks for a new password. */
+export async function resetPassword(email) {
+  setStatus({ error: '' });
+  const sb = await client();
+  const { error } = await sb.auth.resetPasswordForEmail(tidyEmail(email), { redirectTo: redirectTo() });
+  if (error) throw new Error(friendly(error));
+}
+
+/** Set a new password for the signed-in user (after a reset link, or from the account panel). */
+export async function setPassword(password) {
+  setStatus({ error: '' });
+  const sb = await client();
+  const { error } = await sb.auth.updateUser({ password });
+  if (error) throw new Error(friendly(error));
+  setStatus({ recovery: false });
+}
+export function skipNewPassword() { setStatus({ recovery: false }); }
+
 /** Email a sign-in link (and code) that comes back to this page. */
 export async function sendLink(email) {
   setStatus({ error: '' });
   const sb = await client();
   watchAuth(sb);
   const { error } = await sb.auth.signInWithOtp({
-    email,
-    options: { emailRedirectTo: location.origin + location.pathname.replace(/index\.html$/, '') },
+    email: tidyEmail(email),
+    options: { emailRedirectTo: redirectTo() },
   });
   if (error) throw new Error(friendly(error));
   setPending(email);
@@ -228,5 +284,5 @@ export async function signOut() {
   await sb.auth.signOut({ scope: 'local' });
   user = null;
   clearPending();
-  setStatus({ state: 'signed-out', email: '', lastSync: 0, error: '' });
+  setStatus({ state: 'signed-out', email: '', lastSync: 0, error: '', recovery: false });
 }

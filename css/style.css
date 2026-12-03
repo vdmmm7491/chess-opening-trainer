@@ -97,6 +97,9 @@ button, input, select { font: inherit; color: inherit; }
 .account-btn[data-sync="syncing"] .sync-dot, .account-btn[data-sync="loading"] .sync-dot { background: var(--warn); }
 .account-btn[data-sync="error"] .sync-dot { background: var(--bad); }
 dialog.account-dialog .cloud-form, dialog.account-dialog .cloud-code { margin-top: 8px; }
+.cloud-body .cloud-links { margin: 10px 0 0; font-size: 0.88rem; color: var(--muted); line-height: 1.8; }
+.cloud-body .link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.cloud-body .link-btn:hover { color: var(--text); }
 
 .app { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; padding: 18px 16px; }
 .footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 16px; }
