@@ -1,6 +1,6 @@
 // Account: the Sign in / avatar button in the top bar, and the sign-in panel it shares with the
 // Profile page ("Sync between devices"). The sync itself lives in cloud.js.
-import { cloudStatus, sendLink, signOut, sync } from './cloud.js';
+import { cloudStatus, sendLink, verifyCode, pendingEmail, clearPending, signOut, sync } from './cloud.js';
 import { esc } from './ui.js';
 
 // ---- Cloud sync card: sign in with an emailed link, then progress syncs on its own
@@ -14,7 +14,7 @@ export function cloudPanel(container) {
   const body = document.createElement('div');
   body.className = 'cloud-body';
   container.appendChild(body);
-  let sent = '';
+  let sent = pendingEmail();
 
   function draw() {
     const st = cloudStatus();
@@ -30,13 +30,25 @@ export function cloudPanel(container) {
     } else if (st.state === 'loading') {
       body.innerHTML = '<p class="muted" style="margin:0">Signing in…</p>';
     } else {
-      body.innerHTML = `<p class="muted" style="margin-top:0">Optional: sign in with your email to keep progress in sync on your phone and computer. We email you a link, no password needed. Progress already on this device is kept and merged.</p>
+      if (sent && !st.email) {
+        body.innerHTML = `<p class="good" style="margin-top:0">Email sent to <b>${esc(sent)}</b>.</p>
+          <p class="muted">Type the code from the email here. This works even when the site is pinned to your home screen. (Tapping the link signs in the browser that opens it.)</p>
+          ${err}
+          <form class="form-row cloud-code">
+            <input class="input" name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,12}"
+              placeholder="Code from the email" style="flex:1;min-width:160px;letter-spacing:0.15em" />
+            <button class="btn primary" type="submit">Sign in</button>
+          </form>
+          <div class="btn-row"><button class="btn small" type="button" data-act="resend">Send a new email</button>
+          <button class="btn small" type="button" data-act="other">Use another email</button></div>`;
+        return;
+      }
+      body.innerHTML = `<p class="muted" style="margin-top:0">Optional: sign in with your email to keep progress in sync on your phone and computer. We email you a code, no password needed. Progress already on this device is kept and merged.</p>
         ${err}
         <form class="form-row cloud-form">
           <input class="input" type="email" required placeholder="you@example.com" autocomplete="email" style="flex:1;min-width:180px" />
-          <button class="btn primary" type="submit">Email me a sign-in link</button>
-        </form>
-        ${sent ? `<p class="good">Link sent to <b>${esc(sent)}</b>. Open it in this browser to finish signing in.</p>` : ''}`;
+          <button class="btn primary" type="submit">Email me a sign-in code</button>
+        </form>`;
     }
   }
 
@@ -46,16 +58,31 @@ export function cloudPanel(container) {
     b.disabled = true;
     if (b.dataset.act === 'sync') await sync();
     if (b.dataset.act === 'signout') { sent = ''; await signOut().catch(() => {}); }
+    if (b.dataset.act === 'other') { sent = ''; clearPending(); }
+    if (b.dataset.act === 'resend') {
+      try { await sendLink(sent); } catch (err) { draw(); showError(err); return; }
+    }
     draw();
+    if (b.dataset.act === 'resend') body.insertAdjacentHTML('afterbegin', '<p class="good" style="margin-top:0">New email sent. Use the newest code.</p>');
   });
+  const showError = (err) => body.insertAdjacentHTML('afterbegin', `<p class="bad" role="alert">${esc(err.message)}</p>`);
   body.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (e.target.classList.contains('cloud-code')) {
+      const input = e.target.querySelector('input[name=code]');
+      const btn = e.target.querySelector('button[type=submit]');
+      const code = input.value;
+      btn.disabled = true; btn.textContent = 'Checking…';
+      try { await verifyCode(sent, code); sent = ''; draw(); }
+      catch (err) { draw(); body.querySelector('input[name=code]').value = code; showError(err); }
+      return;
+    }
     const input = body.querySelector('input[type=email]');
     const btn = body.querySelector('button[type=submit]');
     const email = input.value.trim();
     btn.disabled = true; btn.textContent = 'Sending…';
     try { await sendLink(email); sent = email; draw(); }
-    catch (err) { sent = ''; draw(); body.querySelector('input[type=email]').value = email; body.insertAdjacentHTML('afterbegin', `<p class="bad" role="alert">${esc(err.message)}</p>`); }
+    catch (err) { sent = ''; draw(); body.querySelector('input[type=email]').value = email; showError(err); }
   });
 
   const onStatus = () => draw();
@@ -106,5 +133,5 @@ function openAccount() {
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // backdrop
   dlg.addEventListener('close', () => { off(); dlg.remove(); });
   dlg.showModal();
-  dlg.querySelector('input[type=email]')?.focus();
+  dlg.querySelector('input[name=code], input[type=email]')?.focus();
 }

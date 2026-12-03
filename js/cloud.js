@@ -1,4 +1,8 @@
-// Optional cloud sync of progress through Supabase (sign in with an emailed link).
+// Optional cloud sync of progress through Supabase (sign in with an emailed link or the code in it).
+// The code matters on phones: a site pinned to the home screen runs apart from the browser, so the
+// emailed link opens in a browser tab, not in the pinned app. Typing the code signs in right where
+// it was asked for. The link uses the implicit flow (tokens in the address), so it also works in
+// whichever browser opens it; PKCE would need the verifier saved in the app that asked.
 // One row per user in the `progress` table: { user_id, data (the whole progress state), updated_at },
 // protected by row-level security so each user can only read and write their own row.
 // Syncing pulls the saved copy, merges it with this device's (mergeStates in progress.js) and
@@ -26,7 +30,7 @@ const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && 
 
 function client() {
   clientP ||= import(LIB).then(({ createClient }) => createClient(SUPABASE_URL, SUPABASE_KEY, {
-    auth: { flowType: 'pkce', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true },
+    auth: { flowType: 'implicit', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true },
   }));
   return clientP;
 }
@@ -41,7 +45,8 @@ const hasStoredSession = () => { try { return !!localStorage.getItem(AUTH_KEY); 
 
 function friendly(err) {
   const m = String(err?.message || err || 'Something went wrong');
-  if (/code verifier/i.test(m)) return 'Open the sign-in link in the same browser where you asked for it.';
+  if (/code verifier/i.test(m)) return 'That link was opened outside the app that asked for it. Type the code from the email instead, or ask for a new link.';
+  if (/token has expired|otp.*(expired|invalid)|invalid.*(otp|token)/i.test(m)) return 'That code is wrong or has expired. Check the latest email, or ask for a new one.';
   if (/expired|invalid/i.test(m) && /otp|link|token|code/i.test(m)) return 'That sign-in link has expired or was already used. Ask for a new one.';
   if (/rate limit|too many/i.test(m)) return 'Too many sign-in emails for now. Try again in a little while.';
   if (/failed to fetch|network|load failed/i.test(m)) return 'Could not reach the sync server. Check your connection.';
@@ -90,6 +95,7 @@ export async function initCloud() {
       if (error) throw error;
     }
     const { data: { session } } = await sb.auth.getSession();
+    if (session) clearPending();
     watchAuth(sb);
     if (session) await signedIn(session.user);
     else setStatus({ state: 'signed-out', error: link ? 'Signing in did not finish. Ask for a new link and open it in this browser.' : '' });
@@ -180,7 +186,30 @@ export async function pushReplace() {
 
 export const isSignedIn = () => !!user;
 
-/** Email a sign-in link that comes back to this page. */
+// The email a code was sent to, so the code box survives the app reloading while you read the email.
+const PENDING_KEY = 'opening-trainer.signin-pending';
+const PENDING_TTL = 60 * 60 * 1000;
+export function pendingEmail() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
+    return p && Date.now() - p.t < PENDING_TTL ? p.email : '';
+  } catch { return ''; }
+}
+export function clearPending() { try { localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ } }
+function setPending(email) { try { localStorage.setItem(PENDING_KEY, JSON.stringify({ email, t: Date.now() })); } catch { /* ignore */ } }
+
+/** Sign in with the code from the sign-in email (works in a home-screen app, unlike the link). */
+export async function verifyCode(email, code) {
+  setStatus({ error: '' });
+  const sb = await client();
+  watchAuth(sb);
+  const { data, error } = await sb.auth.verifyOtp({ email, token: code.replace(/\s+/g, ''), type: 'email' });
+  if (error) throw new Error(friendly(error));
+  clearPending();
+  if (data?.session?.user) await signedIn(data.session.user);
+}
+
+/** Email a sign-in link (and code) that comes back to this page. */
 export async function sendLink(email) {
   setStatus({ error: '' });
   const sb = await client();
@@ -190,6 +219,7 @@ export async function sendLink(email) {
     options: { emailRedirectTo: location.origin + location.pathname.replace(/index\.html$/, '') },
   });
   if (error) throw new Error(friendly(error));
+  setPending(email);
 }
 
 export async function signOut() {
@@ -197,5 +227,6 @@ export async function signOut() {
   const sb = await client();
   await sb.auth.signOut({ scope: 'local' });
   user = null;
+  clearPending();
   setStatus({ state: 'signed-out', email: '', lastSync: 0, error: '' });
 }
