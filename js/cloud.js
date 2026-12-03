@@ -100,7 +100,15 @@ export async function initCloud() {
       if (error) throw error;
     }
     const { data: { session } } = await sb.auth.getSession();
-      watchAuth(sb);
+    watchAuth(sb);
+    if (session && !link && await accountGone(sb)) {
+      // A saved session for an account that no longer exists (deleted, or replaced by a new account
+      // with the same email) would keep syncing to a copy no other device sees.
+      await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+      setStatus({ state: 'signed-out', email: '', error: 'You have been signed out because your account changed. Sign in again to keep syncing.' });
+      done();
+      return;
+    }
     if (session && link?.type === 'recovery') setStatus({ recovery: true });
     if (session) await signedIn(session.user);
     else setStatus({ state: 'signed-out', error: link ? 'Signing in did not finish. Ask for a new link and open it in this browser.' : '' });
@@ -108,6 +116,15 @@ export async function initCloud() {
     setStatus({ state: user ? 'error' : 'signed-out', error: friendly(err) });
   }
   done();
+}
+
+/** Ask the server whether the saved session's account still exists (offline: assume it does). */
+async function accountGone(sb) {
+  try {
+    const { data, error } = await sb.auth.getUser();
+    if (!error) return !data?.user;
+    return [401, 403, 404].includes(error.status) || /not.?found|does not exist|invalid|expired/i.test(error.message || '');
+  } catch { return false; }
 }
 
 let watching = false;
