@@ -32,6 +32,7 @@
     import { ROUTINE_NOTES_BLACK } from '../js/notes-routine-black.js';
     import { THEORY } from '../js/coach.js';
     import { PUNISH, BANDS } from '../js/punish.js';
+    import { GAME_PLANS } from '../js/game-plans.js';
 
     const errors = [], warnings = [];
     const ids = new Set();
@@ -46,6 +47,8 @@
       else for (const l of o.levels) if (!LEVELS[l]) errors.push(`${where}: unknown level <code>${l}</code> (use ${Object.keys(LEVELS).join(', ')})`);
       if (!TIERS[o.tier]) errors.push(`${where}: <code>tier</code> must be one of ${Object.keys(TIERS).join(', ')}`);
       if (!o.levelNote) warnings.push(`${where}: no <code>levelNote</code> explaining who it suits`);
+      const gp = GAME_PLANS[o.id];
+      if (!gp?.plan || !gp.strengths?.length || !gp.weaknesses?.length) warnings.push(`${where}: no game plan (add <code>plan</code>, <code>strengths</code> and <code>weaknesses</code> in <code>js/game-plans.js</code>)`);
       if (!o.lines?.length) { errors.push(`${where}: has no lines`); continue; }
       const seen = new Set();
       o.lines.forEach((line, i) => {

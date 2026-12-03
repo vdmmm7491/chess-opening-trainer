@@ -6,6 +6,8 @@ import { pieceUrl } from '../board.js';
 import { PUNISH } from '../punish.js';
 import { animationsOn } from '../theme.js';
 import { matchOpening } from '../search.js';
+import { GAME_PLANS } from '../game-plans.js';
+import { openGamePlan } from './game-plan.js';
 
 let sideFilter = 'all';
 let lastSide = 'w'; // the side the White/Black toggle shows while "All" is selected
@@ -161,6 +163,7 @@ export function render(root) {
             ? `<a class="btn small" href="#/quiz/${o.id}">🧩 Quiz</a>`
             : `<a class="btn small locked" href="#/quiz/${o.id}" title="Complete ${QUIZ_UNLOCK} lines in Practice to unlock">🔒 Quiz ${linesLearned(o)}/${QUIZ_UNLOCK}</a>`}
           ${PUNISH[o.id]?.length ? `<a class="btn small" href="#/punish/${o.id}" title="Common opponent mistakes and how to punish them">⚔️ Punish</a>` : ''}
+          ${GAME_PLANS[o.id] ? `<button class="btn small" type="button" data-plan="${o.id}" title="What to aim for in this opening, and its strong and weak points">📋 Game plan</button>` : ''}
         </div>
       </article>`));
     }
@@ -237,6 +240,8 @@ export function render(root) {
     if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = query = ''; draw(); }
   });
   grid.addEventListener('click', (e) => {
+    const plan = e.target.closest('[data-plan]');
+    if (plan) { const o = OPENINGS.find((x) => x.id === plan.dataset.plan); if (o) openGamePlan(o); return; }
     const b = e.target.closest('.star-btn');
     if (!b) return;
     const on = toggleStar(b.dataset.star);

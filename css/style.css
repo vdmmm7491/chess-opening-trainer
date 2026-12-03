@@ -487,6 +487,18 @@ dialog.settings {
 }
 dialog.settings::backdrop { background: rgba(0,0,0,0.5); }
 dialog.settings h2 { margin-top: 0; }
+dialog.game-plan { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; line-height: 1.55; }
+dialog.game-plan h2 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+dialog.game-plan h3 { font-size: 0.95rem; margin: 14px 0 6px; }
+dialog.game-plan .gp-tagline { margin: -6px 0 0; }
+dialog.game-plan .gp-plan { margin: 0; }
+dialog.game-plan .gp-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 12px; }
+dialog.game-plan .gp-cols section { background: var(--panel-2); border-radius: 10px; padding: 2px 14px 6px; border-left: 3px solid var(--gp); }
+dialog.game-plan .gp-good { --gp: var(--good); }
+dialog.game-plan .gp-bad { --gp: var(--bad); }
+dialog.game-plan .gp-cols h3 { color: var(--gp); margin-top: 10px; }
+dialog.game-plan ul { margin: 0; padding-left: 18px; }
+dialog.game-plan li { margin-bottom: 6px; }
 dialog.settings label { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-weight: 600; font-size: 0.9rem; }
 .piece-preview { display: flex; margin: -4px 0 12px; border-radius: 6px; overflow: hidden; }
 .piece-preview span { flex: 1; aspect-ratio: 1; background: center/90% no-repeat; }
