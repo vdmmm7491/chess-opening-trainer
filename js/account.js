@@ -1,7 +1,6 @@
 // Account: the Sign in / avatar button in the top bar, and the sign-in panel it shares with the
 // Profile page ("Sync between devices"). The sync itself lives in cloud.js.
-import { cloudStatus, signInPassword, signUp, resetPassword, setPassword, skipNewPassword,
-  sendLink, verifyCode, pendingEmail, clearPending, signOut, sync } from './cloud.js';
+import { cloudStatus, signInPassword, signUp, resetPassword, setPassword, skipNewPassword, signOut, sync } from './cloud.js';
 import { esc } from './ui.js';
 
 // ---- Cloud sync card: sign in with email + password, then progress syncs on its own
@@ -18,9 +17,8 @@ export function cloudPanel(container) {
   const body = document.createElement('div');
   body.className = 'cloud-body';
   container.appendChild(body);
-  // signin | signup | forgot | link (email a sign-in link) | code (link sent, type its code) | newpw (signed in)
-  let mode = pendingEmail() ? 'code' : 'signin';
-  let email = pendingEmail();
+  let mode = 'signin'; // signin | signup | forgot | newpw (signed in)
+  let email = '';
   let note = ''; // green message after an action
 
   const emailInput = () => `<input class="input" type="email" name="email" required placeholder="you@example.com"
@@ -55,23 +53,12 @@ export function cloudPanel(container) {
     if (st.state === 'loading') { body.innerHTML = '<p class="muted" style="margin:0">Signing in…</p>'; return; }
 
     const intro = '<p class="muted" style="margin-top:0">Optional: sign in to keep your progress in sync on your phone and computer. Progress already on this device is kept and merged.</p>';
-    if (mode === 'code') {
-      body.innerHTML = `<p class="good" style="margin-top:0">Sign-in link sent to <b>${esc(email)}</b>. Open it in this browser to sign in. If the email shows a code, you can type it here instead.</p>
-        ${err}
-        <form class="form-row cloud-form cloud-code">
-          <input class="input" name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,12}"
-            placeholder="Code from the email" style="flex:1;min-width:160px;letter-spacing:0.15em" />
-          <button class="btn primary" type="submit">Sign in</button>
-        </form>
-        <p class="cloud-links">${link('signin', 'Sign in with a password instead')}</p>`;
-      return;
-    }
     const forms = {
       signin: `<form class="cloud-form cloud-signin" style="display:grid;gap:8px">
           ${emailInput()}${pwInput('password', 'current-password', 'Password')}
           <div class="btn-row"><button class="btn primary" type="submit">Sign in</button></div>
         </form>
-        <p class="cloud-links">New here? ${link('signup', 'Create an account')} · ${link('forgot', 'Forgot password?')} · ${link('link', 'Email me a sign-in link')}</p>`,
+        <p class="cloud-links">New here? ${link('signup', 'Create an account')} · ${link('forgot', 'Forgot password?')}</p>`,
       signup: `<form class="cloud-form cloud-signup" style="display:grid;gap:8px">
           ${emailInput()}${pwInput('password', 'new-password', 'Choose a password (6+ characters)')}
           <div class="btn-row"><button class="btn primary" type="submit">Create account</button></div>
@@ -80,10 +67,6 @@ export function cloudPanel(container) {
       forgot: `<p class="muted">We'll email you a link. Open it on any device to choose a new password, then sign in here with it.</p>
         <form class="form-row cloud-form cloud-forgot">${emailInput()}
           <button class="btn primary" type="submit">Email me a reset link</button></form>
-        <p class="cloud-links">${link('signin', 'Back to sign in')}</p>`,
-      link: `<p class="muted">The link signs in the browser that opens it, so on a phone use this in the browser, not the home-screen app.</p>
-        <form class="form-row cloud-form cloud-link">${emailInput()}
-          <button class="btn primary" type="submit">Email me a sign-in link</button></form>
         <p class="cloud-links">${link('signin', 'Back to sign in')}</p>`,
     };
     body.innerHTML = `${intro}${err}${good}${forms[mode] || forms.signin}`;
@@ -97,8 +80,7 @@ export function cloudPanel(container) {
     if (!b) return;
     const act = b.dataset.act;
     note = '';
-    if (['signin', 'signup', 'forgot', 'link'].includes(act)) {
-      if (mode === 'code') clearPending();
+    if (['signin', 'signup', 'forgot'].includes(act)) {
       mode = act; draw();
       body.querySelector(email ? 'input[type=password], input[name=email]' : 'input[name=email]')?.focus();
       return;
@@ -131,19 +113,15 @@ export function cloudPanel(container) {
         await resetPassword(val('email'));
         mode = 'signin';
         note = `Reset link sent to <b>${esc(email)}</b>. Open it, choose a new password, then sign in here with it.`;
-      } else if (form.classList.contains('cloud-link')) { await sendLink(val('email')); mode = 'code'; }
-      else if (form.classList.contains('cloud-code')) { await verifyCode(email, val('code')); mode = 'signin'; }
-      else if (form.classList.contains('cloud-newpw')) {
+      } else if (form.classList.contains('cloud-newpw')) {
         await setPassword(val('password'));
         mode = 'signin';
         note = 'Password saved. Use it to sign in on your other devices.';
       }
       draw();
     } catch (err) {
-      const keep = form.classList.contains('cloud-code') ? val('code') : '';
       btn.disabled = false; btn.textContent = label;
       draw();
-      if (keep) body.querySelector('input[name=code]').value = keep;
       showError(err);
     }
   });
@@ -196,5 +174,5 @@ function openAccount() {
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // backdrop
   dlg.addEventListener('close', () => { off(); dlg.remove(); });
   dlg.showModal();
-  dlg.querySelector('input[name=code], input[name=password]:not([autocomplete=current-password]), input[type=email]')?.focus();
+  dlg.querySelector('input[name=password]:not([autocomplete=current-password]), input[type=email]')?.focus();
 }
