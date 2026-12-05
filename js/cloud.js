@@ -77,9 +77,15 @@ function linkParams() {
   return p.code || (p.access && p.refresh) || p.error ? p : null;
 }
 
+// Read once on load, before initCloud() tidies the address.
+const LINK = linkParams();
+
+/** True when this page load came from an emailed link (e.g. a password reset). */
+export const arrivedFromLink = () => !!LINK;
+
 /** Start sync on page load: finish a sign-in link, or resume a saved session. */
 export async function initCloud() {
-  const link = linkParams();
+  const link = LINK;
   if (link) {
     // Drop the sign-in parameters from the address and land on the Profile page.
     history.replaceState(null, '', location.pathname + '#/progress');
