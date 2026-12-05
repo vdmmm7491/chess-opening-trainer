@@ -1,4 +1,4 @@
-import { loadGames, openingStats, findDeviations, groupDeviations, engineCheck, moveLabel, CHECK_PLIES, getReview, saveReview, reviewHref, mistakesOf } from '../chesscom.js';
+import { loadGames, openingStats, findDeviations, groupDeviations, engineCheck, moveLabel, getReview, saveReview, reviewHref, mistakesOf, myAccuracy, accuracyClass } from '../chesscom.js';
 import { getSettings, setSetting } from '../progress.js';
 import { getEngine } from '../engine.js';
 import { h, esc } from '../ui.js';
@@ -129,13 +129,13 @@ export function render(root) {
 
     // ---- Engine check
     const ec = h(`<div class="card" style="margin-top:12px">
-      <h2 style="margin-top:0">Stockfish opening check</h2>
-      <p class="muted" style="margin-top:0">Runs Stockfish over the first ${CHECK_PLIES / 2} moves of your most recent games and rates each of your moves.
-        To rate a whole game, both sides, click it in Recent games.</p>
+      <h2 style="margin-top:0">Stockfish game analysis</h2>
+      <p class="muted" style="margin-top:0">Runs Stockfish over every move of your most recent games: your accuracy in each game and on average,
+        plus your best finds and biggest mistakes. Whole games take a while (up to a minute or two each, more on phones); games you already analysed are instant.</p>
       ${legendHtml()}
       <div class="form-row">
-        <select class="input n"><option value="5">Last 5 games</option><option value="10" selected>Last 10 games</option><option value="20">Last 20 games</option></select>
-        <button class="btn primary run">Run engine check</button>
+        <select class="input n"><option value="3">Last 3 games</option><option value="5" selected>Last 5 games</option><option value="10">Last 10 games</option><option value="20">Last 20 games</option></select>
+        <button class="btn primary run">Analyse games</button>
       </div>
       <div class="progressbar" hidden><span></span></div>
       <div class="ec-out" style="margin-top:10px"></div>
@@ -157,13 +157,14 @@ export function render(root) {
       <h2 style="margin-top:0">Recent games</h2>
       <p class="muted" style="margin-top:0">Click a game to open it on the analysis board: Stockfish rates every move of the game and explains your worst one.</p>
       ${legendHtml()}
-      <div class="table-wrap"><table class="recent"><thead><tr><th>Game</th><th>Opening</th><th>Your mistake</th><th></th></tr></thead><tbody></tbody></table></div>
+      <div class="table-wrap"><table class="recent"><thead><tr><th>Game</th><th>Opening</th><th>Accuracy</th><th>Your mistake</th><th></th></tr></thead><tbody></tbody></table></div>
       <button class="btn more" style="margin-top:10px;width:100%">▾ Show More Games</button>
     </div>`);
     const tbody = card.querySelector('tbody'), more = card.querySelector('.more');
     const row = (g) => {
       const dev = devBy.get(g);
-      const errs = getReview(g.url)?.moves;
+      const rv = getReview(g.url), errs = rv?.moves;
+      const acc = rv?.full ? myAccuracy(errs) : null;
       let issue;
       if (errs) {
         const bad = mistakesOf(errs), worst = bad[0];
@@ -182,6 +183,7 @@ export function render(root) {
         <td><b class="${res[0]}">${res[1]}</b> vs ${esc(g.opponent)} <span class="muted">(${g.oppRating})</span>
           <div class="muted" style="font-size:.8rem">${g.color === 'w' ? '⚪ White' : '⚫ Black'} · ${esc(g.timeClass)} · ${new Date(g.end).toLocaleDateString()}</div></td>
         <td>${esc(g.opening)}</td>
+        <td class="acc-cell ${accuracyClass(acc)}">${acc == null ? '–' : `${acc.toFixed(1)}%`}</td>
         <td>${issue}</td>
         <td><a class="btn small" href="${esc(href)}">Review ›</a></td></tr>`;
     };
@@ -213,20 +215,22 @@ export function render(root) {
     const bar = ec.querySelector('.progressbar'), fill = bar.querySelector('span'), out = ec.querySelector('.ec-out');
     btn.disabled = true; bar.hidden = false; out.innerHTML = '<p class="muted">Analysing… this takes a few seconds per game (longer on phones). Games you already reviewed are instant.</p>';
     const engine = getEngine();
-    const found = [];
+    const found = [], accs = [];
     try {
       for (let i = 0; i < sel.length; i++) {
         if (!alive) return;
         const g = sel[i];
         const step = (done, total) => { fill.style.width = `${((i + (total ? done / total : 1)) / sel.length) * 100}%`; };
-        let moves = getReview(g.url)?.moves;
+        const saved = getReview(g.url);
+        let moves = saved?.full ? saved.moves : null; // older partial reviews (first 15 moves) are redone
         if (moves) step(1, 1);
         else {
-          moves = await engineCheck(engine, g, { maxPly: CHECK_PLIES, onStep: step });
-          saveReview(g.url, moves, false);
+          moves = await engineCheck(engine, g, { both: true, onStep: step });
+          saveReview(g.url, moves, true);
         }
-        // A full review also has the rest of the game: keep to the same opening window here.
-        moves.filter((e) => e.mine !== false && e.ply < CHECK_PLIES).forEach((e) => found.push({ ...e, game: g }));
+        const acc = myAccuracy(moves);
+        if (acc != null) accs.push(acc);
+        moves.filter((e) => e.mine !== false).forEach((e) => found.push({ ...e, game: g }));
       }
     } catch (e) {
       if (!alive) return;
@@ -247,9 +251,13 @@ export function render(root) {
         <td><a class="btn small" href="${esc(reviewHref(e.game))}&ply=${e.ply}">Analyse</a></td>
       </tr>`;
     const table = (rows) => `<div class="table-wrap"><table><thead><tr><th>Game</th><th>Move</th><th>Loss</th><th>Better</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
-    out.innerHTML = `${finds.length ? `<h3 style="margin-top:0">Your best finds</h3>${table(finds.map(moveRow).join(''))}` : ''}
+    const avg = accs.length ? accs.reduce((a, x) => a + x, 0) / accs.length : null;
+    const accHtml = avg == null ? '' : `<div class="rv-acc" style="grid-template-columns:1fr;max-width:260px">
+        <div class="rv-acc-box mine"><span class="rv-acc-n ${accuracyClass(avg)}">${avg.toFixed(1)}%</span>
+        <span class="muted">Your average accuracy over ${accs.length} game${accs.length === 1 ? '' : 's'}</span></div></div>`;
+    out.innerHTML = `${accHtml}${finds.length ? `<h3 style="margin-top:0">Your best finds</h3>${table(finds.map(moveRow).join(''))}` : ''}
       <h3${finds.length ? '' : ' style="margin-top:0"'}>Biggest losses</h3>
-      ${errors.length ? table(errors.slice(0, 30).map(moveRow).join('')) : '<p class="good">No significant opening mistakes found in these games. 👏</p>'}`;
+      ${errors.length ? table(errors.slice(0, 30).map(moveRow).join('')) : '<p class="good">No significant mistakes found in these games. 👏</p>'}`;
   }
 
   $('.load').addEventListener('click', load);

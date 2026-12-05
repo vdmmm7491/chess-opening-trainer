@@ -1,7 +1,7 @@
 // Chess.com public API helpers (no login needed – the API is public and CORS-enabled).
 // Docs: https://www.chess.com/news/view/published-data-api
 import { Chess, findBook } from './ui.js';
-import { classify, isSacrifice, drop, DROP, NEGATIVE, refineKind } from './classify.js';
+import { classify, isSacrifice, drop, DROP, NEGATIVE, refineKind, gameAccuracy } from './classify.js';
 import { OPENINGS, lineMoves } from './openings.js';
 
 const API = 'https://api.chess.com/pub/player/';
@@ -139,8 +139,10 @@ const clamp = (v) => Math.max(-1500, Math.min(1500, v));
  * @param {{sans:string[], color?:'w'|'b'|null, startFen?:string}} game  `color` = your side.
  * @param {{maxPly?:number, depth?:number, both?:boolean, onStep?:(done:number,total:number)=>void}} opts
  *   both: rate your opponent's moves too (always the case when game.color is not set).
- * @returns {Promise<Array<{ply, san, loss, drop, best, fenBefore, kind, mine}>>} one entry per rated move,
- *   in order; `kind` is a key of CLASSES in classify.js, `loss` is in centipawns.
+ * @returns {Promise<Array<{ply, san, loss, drop, best, fenBefore, kind, mine, wv?, wvEnd?}>>} one entry per
+ *   rated move, in order; `kind` is a key of CLASSES in classify.js, `loss` is in centipawns, `wv` the
+ *   evaluation of the position before the move (White's view, centipawns) when it was searched. When
+ *   both sides are rated over the whole game, the last entry also has `wvEnd` (the final position).
  *
  * Speed: each position is searched once (with the two best lines). The played move's score comes
  * from that search when it was one of those two lines, otherwise from the search of the next
@@ -236,8 +238,10 @@ export async function engineCheck(engine, game, { maxPly = Infinity, depth = 12,
     if (!isBest) { // the engine's move, also for near-equal 'top' moves (the review shows it for every move)
       try { entry.best = new Chess(fen).move({ from: e.bestmove.slice(0, 2), to: e.bestmove.slice(2, 4), promotion: e.bestmove[4] }).san; } catch { /* */ }
     }
-    out.push({ ...entry, kind, loss: Math.max(0, bestScore - playedScore), drop: drop(bestScore, playedScore) });
+    out.push({ ...entry, kind, wv: e.wv, loss: Math.max(0, bestScore - playedScore), drop: drop(bestScore, playedScore) });
   }
+  // The final position too, for the evaluation graph of a whole-game review.
+  if (rateAll && out.length && n === game.sans.length) out.at(-1).wvEnd = (await evalAt(n)).wv;
   onStep?.(plies.length, plies.length);
   return out;
 }
@@ -305,7 +309,8 @@ export function moveLabel(ply, san) {
 /**
  * Finished reviews per game URL, shared between the Review tab and the analysis board, and kept in
  * this browser (localStorage) so a game is analysed only once. `full` = the whole game, both sides
- * (the analysis board's review); otherwise only your moves in the first CHECK_PLIES (the bulk check).
+ * (what both the analysis board's review and the Review tab's game analysis store now); older
+ * partial ones (your moves in the first CHECK_PLIES) are redone when a game is analysed again.
  */
 const REVIEW_KEY = 'opening-trainer.reviews.v3', MAX_REVIEWS = 40;
 const reviews = (() => { try { return new Map(JSON.parse(localStorage.getItem(REVIEW_KEY) || '[]')); } catch { return new Map(); } })();
@@ -329,6 +334,12 @@ export function saveReview(url, moves, full) {
 
 /** Your dubious moves, mistakes and blunders from engineCheck() output, worst first. */
 export const mistakesOf = (moves) => moves.filter((m) => m.mine !== false && NEGATIVE.includes(m.kind)).sort((a, b) => b.drop - a.drop || b.loss - a.loss);
+
+/** Your accuracy (0–100) in a full review (book moves count as 100), or null. */
+export const myAccuracy = (moves) => gameAccuracy(moves.filter((m) => m.mine !== false).map((m) => m.drop || 0));
+
+/** Text colour class for an accuracy figure. */
+export const accuracyClass = (acc) => (acc == null ? 'muted' : acc >= 85 ? 'good' : acc < 65 ? 'bad' : '');
 
 /** Link that opens a game in the analysis board in review mode (it finds and explains your worst move). */
 export function reviewHref(game, dev) {

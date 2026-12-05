@@ -3,7 +3,7 @@ import { Board } from '../board.js';
 import { getSettings } from '../progress.js';
 import { h, esc, Chess, EvalBar, destsFn, checkSquare, lastMoveOf, renderMoveList, makeAnalyser, findBook } from '../ui.js';
 import { engineCheck, getReview, saveReview, moveLabel, mistakesOf } from '../chesscom.js';
-import { CLASSES, badgeHtml, legendHtml, gameAccuracy } from '../classify.js';
+import { CLASSES, badgeHtml, legendHtml, gameAccuracy, winProb } from '../classify.js';
 import { explainMove, noteFor, analyseMistake, materialWords } from '../coach.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -256,9 +256,10 @@ export function render(root, { query }) {
       target = items.find((e) => e.ply === p) || (sans[p] ? { ...errs.find((e) => e.ply === p), ply: p, san: sans[p], kind: 'Move', cls: classes[p] } : target);
     }
     if (!target) {
-      el.innerHTML = `${title}<p class="good">No significant mistakes in this game. 👏</p>
+      cursor = sans.length; rebuild();
+      el.innerHTML = `${titleHtml()}<p class="good">No significant mistakes in this game. 👏</p>
         <p class="muted" style="margin-bottom:0">Step through the game with ◀ ▶ to see how each move was rated.</p>`;
-      cursor = sans.length; rebuild(); sync();
+      sync();
       return;
     }
     explain(target);
@@ -369,12 +370,50 @@ export function render(root, { query }) {
     return `<div class="rv-acc">
         <div class="rv-acc-box mine"><span class="rv-acc-n">${acc(you)}</span><span class="muted">Your accuracy</span></div>
         <div class="rv-acc-box"><span class="rv-acc-n">${acc(opp)}</span><span class="muted">${query.vs ? esc(query.vs) : 'Opponent'}</span></div>
-      </div>
+      </div>${graphHtml()}
       <details class="rv-counts"${countsOpen ? ' open' : ''}><summary>Move ratings</summary>
         <table class="greport"><thead><tr><th>You</th><th></th><th>${query.vs ? esc(query.vs) : 'Opponent'}</th></tr></thead><tbody>${rows}</tbody></table>
       </details>`;
   }
   view.addEventListener('toggle', (e) => { if (e.target.classList?.contains('rv-counts')) countsOpen = e.target.open; }, true);
+
+  // Evaluation graph over the whole game (White's winning chances; reviews saved before it existed
+  // have no evaluations and show none). Mistakes and blunders are dots; click it to jump to a move.
+  function graphHtml() {
+    const n = gameSans.length;
+    const known = [];
+    for (const m of reviewMoves) if (m.wv !== undefined) known[m.ply] = m.wv;
+    const end = reviewMoves.at(-1)?.wvEnd;
+    if (end !== undefined) known[n] = end;
+    if (n < 2 || !known.some((v) => v !== undefined)) return '';
+    const W = 300, H = 70;
+    let last = 0;
+    const pts = [];
+    for (let p = 0; p <= n; p++) {
+      if (known[p] !== undefined) last = known[p];
+      pts.push([(p / n) * W, H * (1 - winProb(last))]);
+    }
+    const area = `M0,${H} ` + pts.map(([x, y]) => `L${x.toFixed(1)},${y.toFixed(1)}`).join(' ') + ` L${W},${H} Z`;
+    const dots = reviewMoves.filter((m) => ['mistake', 'blunder', 'masterstroke'].includes(m.kind) && pts[m.ply + 1]).map((m) => {
+      const [x, y] = pts[m.ply + 1];
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${CLASSES[m.kind].color}" stroke="var(--panel)" stroke-width="1"><title>${esc(moveLabel(m.ply, m.san))} · ${CLASSES[m.kind].label}</title></circle>`;
+    }).join('');
+    const cx = (Math.min(cursor, n) / n) * W;
+    return `<svg class="eval-graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evaluation graph: White's winning chances move by move. Click to jump to a move.">
+      <rect width="${W}" height="${H}" fill="var(--graph-b)"/>
+      <path d="${area}" fill="var(--graph-w)"/>
+      <line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="var(--muted)" stroke-width=".6" stroke-dasharray="3 3" opacity=".7"/>
+      <line x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="0" y2="${H}" stroke="var(--accent)" stroke-width="1.6"/>
+      ${dots}</svg>`;
+  }
+  view.addEventListener('click', (e) => {
+    const svg = e.target.closest('.eval-graph');
+    if (!svg || !reviewMoves) return;
+    const r = svg.getBoundingClientRect();
+    cursor = Math.max(0, Math.min(gameSans.length, Math.round(((e.clientX - r.left) / r.width) * gameSans.length)));
+    if (sans.slice(0, cursor).some((s, k) => s !== gameSans[k])) sans.splice(0, sans.length, ...gameSans); // back to the game itself
+    navigated();
+  });
   const chipsHtml = (cur) => !items.length ? '' : `<div style="margin-top:10px"><span class="muted" style="font-size:.85rem">Moves to look at:</span>
       <div class="btn-row" style="margin-top:4px">${items.slice(0, 6).map((e, i) => `<button class="btn small${e.ply === cur ? ' primary' : ''}" data-rv="item" data-i="${i}">${esc(moveLabel(e.ply, e.san))}${badgeHtml(e.kind)}</button>`).join('')}</div></div>`;
 
